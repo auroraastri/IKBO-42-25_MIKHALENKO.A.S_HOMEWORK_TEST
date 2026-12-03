@@ -2,13 +2,19 @@ import argparse
 import re
 import sys
 import xml.dom.minidom
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as etree
 
 sys.stdout.reconfigure(encoding="utf-8")
 
+NUM_PAT = (
+    r"[+-]?\d+(?:\.\d*)?[eE][+-]?\d+"
+    r"|[+-]?\d+\.\d*"
+    r"|[+-]?\d+"
+)
+
 TOKEN_SPEC = [
     ("STRING", r"'[^']*'"),
-    ("NUMBER", r"[+-]?\d+(?:\.\d*)?[eE][+-]?\d+|[+-]?\d+\.\d*|[+-]?\d+"),
+    ("NUMBER", NUM_PAT),
     ("DEF", r"\bdef\b"),
     ("NAME", r"[a-zA-Z][_a-zA-Z0-9]*"),
     ("OP", r"[+-]"),
@@ -59,31 +65,43 @@ def tokenize(text):
 
 
 def op_add(args):
-    if len(args) != 2:
+    try:
+        left, right = args
+    except ValueError:
         raise SyntaxError("Операция '+' требует 2 аргумента")
-    if isinstance(args[0], list) and isinstance(args[1], list):
-        return args[0] + args[1]
-    if isinstance(args[0], str) or isinstance(args[1], str):
-        return str(args[0]) + str(args[1])
-    return args[0] + args[1]
+    if isinstance(left, list) and isinstance(right, list):
+        return left + right
+    if isinstance(left, str) or isinstance(right, str):
+        return str(left) + str(right)
+    return left + right
 
 
 def op_sub(args):
-    if len(args) != 2:
+    try:
+        left, right = args
+    except ValueError:
         raise SyntaxError("Операция '-' требует 2 аргумента")
-    return args[0] - args[1]
+    return left - right
 
 
 def op_ord(args):
-    if len(args) != 1 or not isinstance(args[0], str):
-        raise SyntaxError("ord() требует 1 строку")
-    return ord(args[0][0]) if args[0] else 0
+    try:
+        (val,) = args
+    except ValueError:
+        raise SyntaxError("ord() требует 1 аргумент")
+    if not isinstance(val, str) or not val:
+        raise SyntaxError("ord() требует непустую строку")
+    return ord(val[0])
 
 
 def op_sort(args):
-    if len(args) != 1 or not isinstance(args[0], list):
+    try:
+        (val,) = args
+    except ValueError:
+        raise SyntaxError("sort() требует 1 аргумент")
+    if not isinstance(val, list):
         raise SyntaxError("sort() требует массив")
-    return sorted(args[0])
+    return sorted(val)
 
 
 OPERATIONS = {
@@ -111,9 +129,8 @@ class Parser:
         if kind is None:
             raise SyntaxError("Неожиданный конец файла")
         if expected and kind != expected:
-            raise SyntaxError(
-                f"Ожидался {expected}, получен {kind} ('{val}')"
-            )
+            msg = f"Ожидался {expected}, получен {kind}"
+            raise SyntaxError(msg)
         self.pos += 1
         return val
 
@@ -121,7 +138,9 @@ class Parser:
         kind, val = self.peek()
         if kind == "NUMBER":
             self.consume()
-            return float(val) if ("." in val or "e" in val.lower()) else int(val)
+            if "." in val or "e" in val.lower():
+                return float(val)
+            return int(val)
         if kind == "STRING":
             self.consume()
             return val[1:-1]
@@ -152,7 +171,7 @@ class Parser:
             elif kind == "RPAREN":
                 break
             else:
-                raise SyntaxError("Ожидалась запятая или ')' в массиве")
+                raise SyntaxError("Ожидалась запятая или ')'")
         self.consume("RPAREN")
         return items
 
@@ -180,12 +199,13 @@ class Parser:
                 result[name] = val
             else:
                 val = self.parse_value()
-                result[f"item_{len(result)}"] = val
+                key = f"item_{len(result)}"
+                result[key] = val
         return result
 
 
 def value_to_xml(tag, val):
-    elem = ET.Element(tag)
+    elem = etree.Element(tag)
     if isinstance(val, list):
         for item in val:
             elem.append(value_to_xml("item", item))
@@ -195,12 +215,12 @@ def value_to_xml(tag, val):
 
 
 def to_xml_string(data):
-    root = ET.Element("configuration")
+    root = etree.Element("configuration")
     for key, val in data.items():
         root.append(value_to_xml(key, val))
-    raw = ET.tostring(root, encoding="utf-8")
+    raw = etree.tostring(root, encoding="utf-8")
     dom = xml.dom.minidom.parseString(raw)
-    return dom.toprettyxml(indent="    ")
+    return dom.toprettyxml(indent=" ")
 
 
 def parse_args():
@@ -212,11 +232,11 @@ def parse_args():
 
 def read_file(path):
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read()
+        with open(path, "r", encoding="utf-8") as f_in:
+            return f_in.read()
     except UnicodeDecodeError:
-        with open(path, "r", encoding="cp1251") as f:
-            return f.read()
+        with open(path, "r", encoding="cp1251") as f_in:
+            return f_in.read()
 
 
 def main():
